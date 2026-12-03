@@ -1,0 +1,6 @@
+{
+  "name": "Storm — iOS Thunderstorm Weather",
+  "description": "Ultra-realistic animated iOS-style thunderstorm weather background with volumetric clouds, subsurface sheet lightning, forked bolts, and glass card rain splashes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
