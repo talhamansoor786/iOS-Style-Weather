@@ -99,20 +99,28 @@ const FRAGMENT_SHADER_SRC = `
     float hazeA = fbm(pInversion + vec2(2.3, 1.1));
     float hazeB = fbm(vec2(uv.x * aspect * 0.72 - drift * 1.15, (uv.y - shimmer) * 5.2) + vec2(hazeA * 0.55, 4.2));
 
-    // 3. Broad golden Mie-scattered solar aureole (luminous hazy glow, softly veiled core)
+    // 3. Broad golden Mie-scattered solar aureole + subtle Cirrostratus 22-degree optical ice halo
     float broadHalo = exp(-sunDist * 1.45) * (0.34 + 0.16 * uPulse);
     float midCorona = exp(-sunDist * 4.2) * (0.36 + 0.20 * uPulse);
     float veiledCore = exp(-sunDist * 11.5) * (0.34 + 0.14 * uPulse) * (1.0 - uHazeOpacity * 0.32);
-    // Faint optical dust-haze ring around solar aureole
-    float ring = exp(-pow((sunDist - 0.16) * 14.0, 2.0)) * 0.09 * (1.0 + uPulse * 0.6);
-    col += uAureoleColor * (broadHalo + midCorona + veiledCore + ring) * uAureoleStrength;
+    float innerRing = exp(-pow((sunDist - 0.14) * 16.0, 2.0)) * 0.08 * (1.0 + uPulse * 0.5);
+    col += uAureoleColor * (broadHalo + midCorona + veiledCore + innerRing) * uAureoleStrength;
 
-    // 4. Distinct glowing horizontal inversion shelf (trapped golden basin haze)
+    // Authentic 22° Cirrostratus ice-crystal optical halo (faint warm inner rim -> cool outer ice tint)
+    float halo22 = exp(-pow((sunDist - 0.25) * 19.0, 2.0)) * smoothstep(0.18, 0.55, uv.y) * uAureoleStrength;
+    vec3 halo22Col = mix(vec3(1.0, 0.84, 0.72), vec3(0.86, 0.95, 1.0), smoothstep(0.22, 0.28, sunDist));
+    col += halo22Col * halo22 * (0.14 + uPulse * 0.09);
+
+    // 4. Distinct glowing horizontal inversion shelf (trapped golden basin haze) + smooth Altostratus mid-sheet
     float shelfBand = exp(-pow((uv.y - (invEdge * 0.62)) * 3.4, 2.0));
     float shelfNoise = smoothstep(0.24, 0.80, hazeA);
     col = mix(col, uVeilTint, clamp(shelfBand * (0.28 + 0.34 * uHazeOpacity + 0.22 * uPulse) * (0.45 + 0.55 * shelfNoise), 0.0, 0.72));
 
-    // 5. High-altitude translucent shimmering dry haze wisps
+    // 5. High-altitude milky fibrous Cirrostratus veil & translucent Altostratus layer
+    float csVeil = fbm(vec2(uv.x * aspect * 0.95 - drift * 0.55, uv.y * 4.4) + vec2(hazeA * 0.6, 1.9));
+    float csMask = smoothstep(0.32, 0.82, csVeil) * smoothstep(0.36, 0.82, uv.y) * (0.24 + 0.22 * uHazeOpacity);
+    col = mix(col, mix(uVeilTint, vec3(0.96, 0.96, 0.98), 0.32), clamp(csMask * 0.58, 0.0, 0.60));
+
     float wispMask = smoothstep(0.32, 0.82, hazeB) * (0.18 + 0.24 * uHazeOpacity + 0.16 * uPulse);
     float lowerBias = mix(1.0, 0.30, smoothstep(0.15, 0.95, uv.y));
     col = mix(col, mix(uHorizonInversion, uVeilTint, 0.6), clamp(wispMask * lowerBias * 0.52, 0.0, 0.58));

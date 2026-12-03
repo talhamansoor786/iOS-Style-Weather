@@ -90,21 +90,35 @@ const FRAGMENT_SHADER_SRC = `
     float sunDist = length(sunDelta);
     col += uSunColor * (exp(-sunDist * 2.2) * 0.28 + exp(-sunDist * 8.5) * 0.34) * uSunStrength;
 
-    // 2. Fast wind-stretched feathery cirrus & fair-weather wisps gliding across upper/mid sky
+    // 2. Wind-combed Cirrus mare's tails + rhythmic Altocumulus wave bands + high Lenticular wave lens
     float flow = uTime * 0.42 + uGust * 0.55;
+    vec2 p = vec2((uv.x - 0.5) * aspect, uv.y);
+
     vec2 pCirrus = vec2(uv.x * aspect * 0.55 - flow * 0.85, uv.y * 4.2 + sin(uv.x * 2.5 - flow * 0.4) * 0.14);
     float shear = fbm(pCirrus + vec2(2.4, 1.7));
     float cirrus = fbm(pCirrus + vec2(shear * 0.95, shear * 0.22));
 
-    vec2 pFast = vec2(uv.x * aspect * 0.78 - flow * 1.45, uv.y * 5.6 - sin(uv.x * 3.8 - flow * 0.7) * 0.10);
-    float fastWisp = fbm(pFast + vec2(cirrus * 0.65, 3.1));
+    // Mid-altitude Altocumulus rippled cloud bands
+    vec2 pAc = vec2(uv.x * aspect * 1.15 - flow * 1.15, uv.y * 4.8);
+    float acWave = 0.5 + 0.5 * sin(pAc.y * 5.6 + pAc.x * 0.9 + shear * 4.2);
+    float acCells = fbm(pAc * 1.45 + vec2(shear * 0.65, 3.1)) * (0.45 + 0.55 * acWave);
 
-    float upperWeight = smoothstep(0.16, 0.62, uv.y) * (1.0 - smoothstep(0.92, 1.0, uv.y) * 0.25);
+    float upperWeight = smoothstep(0.32, 0.74, uv.y) * (1.0 - smoothstep(0.94, 1.0, uv.y) * 0.25);
     float w1 = smoothstep(0.54 - uWispCoverage * 0.22, 0.86, cirrus) * upperWeight;
-    float w2 = smoothstep(0.56 - uWispCoverage * 0.20, 0.88, fastWisp) * smoothstep(0.08, 0.58, uv.y);
+    float w2 = smoothstep(0.50 - uWispCoverage * 0.18, 0.80, acCells) * smoothstep(0.18, 0.52, uv.y) * smoothstep(0.84, 0.58, uv.y);
 
     vec3 wispCol = mix(uWispShade, uWispLit, smoothstep(0.28, 0.78, cirrus) + exp(-sunDist * 2.4) * 0.32);
-    col = mix(col, wispCol, clamp((w1 * 0.52 + w2 * 0.38) * (1.0 + uGust * 0.22), 0.0, 0.78));
+    col = mix(col, wispCol, clamp((w1 * 0.52 + w2 * 0.46) * (1.0 + uGust * 0.22), 0.0, 0.80));
+
+    // Sleek high Lenticular wave lens emerging during brisk breezy conditions
+    float lentWeight = smoothstep(0.56, 0.80, uWispCoverage);
+    if (lentWeight > 0.02) {
+      vec2 q = vec2(p.x - 0.32, uv.y - 0.72);
+      vec2 norm = vec2(q.x / 0.36, q.y / 0.040 + (shear - 0.5) * 0.18);
+      float lens = smoothstep(1.04, 0.26, length(norm));
+      vec3 lensCol = mix(uWispShade, uWispLit, smoothstep(-0.7, 0.6, norm.y));
+      col = mix(col, lensCol, clamp(lens * 0.72 * lentWeight, 0.0, 0.76));
+    }
 
     col += (hash(gl_FragCoord.xy + fract(uTime * 5.0) * 19.0) - 0.5) * 0.0045;
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);

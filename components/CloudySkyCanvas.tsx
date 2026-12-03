@@ -120,27 +120,43 @@ const FRAGMENT_SHADER_SRC = `
     float persp = 1.0 / (0.36 + uv.y * 0.85);
     vec2 pSky = vec2((uv.x - 0.5) * aspect * persp * 1.15, persp * 1.05);
 
-    // 3. Layer A: High silky altostratus canopy drifting gently
+    // Meteorological genus weights across Partly (Cumulus+Altocumulus) -> Mostly (Stratocumulus+Altostratus) -> Overcast (Stratus+Stratocumulus)
+    float isPartly = 1.0 - smoothstep(0.46, 0.66, uCloudCover);
+    float isOvercast = smoothstep(0.78, 0.92, uCloudCover);
+
+    // 3. Layer A: High silky Altostratus sheet (Mostly) + banded Altocumulus mackerel rows (Partly)
     vec2 pHigh = pSky * vec2(0.72, 0.95) + vec2(uTime * 0.032, uTime * 0.006);
     float highField = fbmFast(pHigh + vec2(2.3, 1.1));
-    float highMask = smoothstep(0.56 - effectiveCover * 0.32, 0.88 - effectiveCover * 0.16, highField);
+    float acWave = 0.5 + 0.5 * sin(pHigh.y * 6.8 + pHigh.x * 1.4 + highField * 3.8);
+    float highShaped = mix(highField, highField * (0.48 + 0.52 * acWave), isPartly * 0.85);
+    float highMask = smoothstep(0.56 - effectiveCover * 0.32, 0.88 - effectiveCover * 0.16, highShaped);
     vec3 highColor = mix(uCloudMid, uCloudLight, 0.55 + 0.35 * exp(-celDist * 2.0));
-    sky = mix(sky, highColor, highMask * (0.34 + effectiveCover * 0.26));
+    sky = mix(sky, highColor, highMask * (0.36 + effectiveCover * 0.26));
 
-    // 4. Layer B: Main 3D sculpted stratocumulus / cumulus billows with directional self-shadowing
+    // 4. Layer B: Main sculpted Cumulus (Partly flat-bottomed domes) -> Stratocumulus (Mostly honeycomb) -> Stratus (Overcast flat deck)
     vec2 pMid = vec2(uv.x * aspect * 1.42 - uTime * 0.055, uv.y * 2.15 + uTime * 0.008);
     float warp = fbmFast(pMid * 0.85 + vec2(4.1, -uTime * 0.015));
     vec2 pMidWarped = pMid + vec2(warp * 0.42, warp * 0.24);
     float rawMid = fbm(pMidWarped);
 
-    // Threshold tuned so Partly (0.45) reveals generous sky patches, Mostly (0.72) fills richly, Overcast (0.94) blankets sky
-    float covThresh = mix(0.60, 0.24, effectiveCover);
-    float midDensity = smoothstep(covThresh, covThresh + 0.36, rawMid);
+    // Flat stratus smoothing on Overcast
+    float flatStratus = fbmFast(vec2(uv.x * aspect * 0.82 - uTime * 0.04, uv.y * 5.2) + vec2(warp * 0.22, 0.0));
+    float shapedMid = mix(rawMid, flatStratus, isOvercast * 0.58);
+
+    // Flat condensation base clip for fair-weather Cumulus on Partly Cloudy
+    float cumBaseLine = 0.26 + 0.03 * sin(uv.x * 5.0 - uTime * 0.05);
+    float cumFlatClip = mix(1.0, smoothstep(cumBaseLine - 0.015, cumBaseLine + 0.055, uv.y), isPartly * 0.82);
+
+    float covThresh = mix(0.58, 0.24, effectiveCover);
+    float midDensity = smoothstep(covThresh, covThresh + 0.36, shapedMid) * cumFlatClip;
 
     // Directional light sample stepped toward sun/moon for genuine volumetric self-shadowing & bright crests
     vec2 shadowStep = vec2(lightDir.x * 0.11, lightDir.y * 0.11 + 0.045);
     float lightSample = fbm(pMidWarped + shadowStep);
     float sunLit = clamp((rawMid - lightSample) * 2.85 + 0.54, 0.0, 1.0);
+    // Brighter crevices between Stratocumulus rolls on Mostly Cloudy
+    float scCreviceBoost = (1.0 - isPartly) * (1.0 - isOvercast) * smoothstep(0.32, 0.68, 1.0 - rawMid) * 0.22;
+    sunLit = clamp(mix(sunLit, 0.52 + (flatStratus - 0.5) * 0.45, isOvercast * 0.55) + scCreviceBoost, 0.0, 1.0);
 
     // Henyey-Greenstein-inspired forward scattering silver lining along thin cloud edges near sun/moon
     float edgeTranslucency = smoothstep(0.05, 0.55, midDensity) * (1.0 - smoothstep(0.55, 0.95, midDensity));
@@ -149,18 +165,16 @@ const FRAGMENT_SHADER_SRC = `
     // Volumetric 3-stop shading: deep slate belly -> pearl body -> sunlit silver/rose crest
     vec3 midCloudCol = mix(uCloudShadow, uCloudMid, smoothstep(0.15, 0.72, sunLit));
     midCloudCol = mix(midCloudCol, uCloudLight, smoothstep(0.52, 0.96, sunLit) * (0.85 - uCloudDepth * 0.25));
-    // Add warm/silver forward-scattered rim around the veiled celestial light
     midCloudCol += uCelestialColor * (silverLining * 0.68 + exp(-celDist * 3.8) * (1.0 - midDensity * 0.45) * 0.24 * uCelestialStrength);
 
-    // Composite mid deck cleanly (slightly loftier in upper 85%, softening gently into horizon mist)
     float midVertical = smoothstep(0.0, 0.22, uv.y);
     sky = mix(sky, midCloudCol, clamp(midDensity * (0.68 + 0.28 * uCloudDepth) * (0.65 + 0.35 * midVertical), 0.0, 0.95));
 
-    // 5. Layer C: Near soft drifting cumulus billows for layered parallax depth
+    // 5. Layer C: Near soft drifting cumulus / stratocumulus billows for layered parallax depth
     vec2 pNear = vec2(uv.x * aspect * 0.92 - uTime * 0.095, uv.y * 1.55 - 0.15);
     float nearRaw = fbmFast(pNear + vec2(warp * 0.28, 7.2));
     float nearThresh = mix(0.66, 0.36, effectiveCover);
-    float nearDensity = smoothstep(nearThresh, nearThresh + 0.34, nearRaw);
+    float nearDensity = smoothstep(nearThresh, nearThresh + 0.34, nearRaw) * mix(1.0, smoothstep(0.22, 0.30, uv.y), isPartly * 0.75);
     float nearLitSample = fbmFast(pNear + vec2(warp * 0.28, 7.2) + shadowStep * 0.85);
     float nearLit = clamp((nearRaw - nearLitSample) * 2.4 + 0.48, 0.0, 1.0);
 

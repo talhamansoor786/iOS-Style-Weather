@@ -120,16 +120,38 @@ void main() {
     sky += vec3(1.0, 0.99, 0.95) * (solarDisc * 0.68 + hotCore) * uSunStrength;
   }
 
-  // 3. Feather-light high-altitude sunlit cirrus wisps (keeps clear sky subtly alive)
+  // 3. Fair, Sunny & Calm Clouds: high curved mare's-tail Cirrus + distant flat-bottomed fair-weather Cumulus
   vec2 p = vec2((uv.x - 0.5) * aspect, uv.y);
-  float drift = uTime * 0.014;
-  vec2 cirrusUv = vec2(p.x * 0.95 + drift, p.y * 3.8 + sin(p.x * 1.4 + drift) * 0.14);
-  float cWarp = fbm(cirrusUv * 0.8 + vec2(drift * 0.4, 1.3));
-  float cirrusNoise = fbm(cirrusUv + vec2(cWarp * 0.45, -cWarp * 0.2));
-  float cirrusMask = smoothstep(0.56, 0.86, cirrusNoise) * smoothstep(0.18, 0.78, uv.y) * smoothstep(1.02, 0.72, uv.y);
-  // Subtle forward-scatter glow on cirrus near sun
-  float cirrusSunBoost = 1.0 + exp(-sunDist * 2.2) * 0.45 * uSunStrength;
-  sky = mix(sky, uCirrusColor * cirrusSunBoost, clamp(cirrusMask * uCirrusOpacity, 0.0, 0.35));
+  float drift = uTime * 0.015;
+
+  // 3a. Fibrous swept high-altitude Cirrus mare's tails across upper sky
+  vec2 cirrusUv = vec2(p.x * 0.92 + drift * 0.95, p.y * 4.5 + sin(p.x * 2.1 + drift) * 0.26);
+  float cWarp = fbm(cirrusUv * 0.78 + vec2(drift * 0.45, 1.3));
+  float cirrusNoise = fbm(cirrusUv + vec2(cWarp * 1.05, -cWarp * 0.42));
+  float cirrusMask = smoothstep(0.50, 0.78, cirrusNoise) * smoothstep(0.54, 0.84, uv.y) * smoothstep(0.99, 0.86, uv.y);
+  float cirrusSunBoost = 1.0 + exp(-sunDist * 2.2) * 0.48 * uSunStrength;
+  sky = mix(sky, mix(uCirrusColor, vec3(1.0), 0.35) * cirrusSunBoost, clamp(cirrusMask * (uCirrusOpacity * 1.45), 0.0, 0.52));
+
+  // 3b. Crisp sunlit flat-bottomed fair-weather Cumulus humilis framing open sky flanks (daytime/golden hour only)
+  if (uSunStrength > 0.12) {
+    float dayCumWeight = smoothstep(0.12, 0.48, uSunStrength) * (1.0 - smoothstep(0.12, 0.40, uStarVisibility));
+    float baseLine = 0.56 + 0.022 * sin(p.x * 2.4 + drift * 0.5);
+    vec2 cumCoord = vec2(p.x * 2.2 + drift * 1.1, (uv.y - baseLine) * 4.8);
+    float c1 = 1.0 - abs(noise(cumCoord) * 2.0 - 1.0);
+    float c2 = 1.0 - abs(noise(cumCoord * 2.05 + vec2(4.2, 2.7)) * 2.0 - 1.0);
+    float c3 = 1.0 - abs(noise(cumCoord * 4.1 + vec2(9.1, 6.4)) * 2.0 - 1.0);
+    float cumPuff = c1 * c1 * 0.56 + c2 * c2 * 0.28 + c3 * c3 * 0.16;
+    // Flat condensation base + puffy rounded domes on left & right sky flanks (keeping center hero & sun clear)
+    float flankEnv = smoothstep(0.16, 0.42, abs(p.x)) * smoothstep(0.08, 0.28, sunDist);
+    float flatBase = smoothstep(baseLine - 0.010, baseLine + 0.032, uv.y);
+    float topCap = smoothstep(0.78, 0.62, uv.y);
+    float cumMask = smoothstep(0.50, 0.76, cumPuff) * flatBase * topCap * flankEnv * dayCumWeight;
+
+    float hFrac = smoothstep(baseLine, baseLine + 0.17, uv.y);
+    vec3 cumShade = mix(mix(uMidSky, vec3(0.84, 0.90, 0.97), 0.62), vec3(0.99, 0.99, 1.0), hFrac);
+    cumShade += uSunGlowColor * smoothstep(0.45, 0.95, hFrac) * exp(-sunDist * 1.6) * 0.22 * uSunStrength;
+    sky = mix(sky, cumShade, clamp(cumMask * 0.78, 0.0, 0.80));
+  }
 
   // 4. Clear Night: subtle diagonal Milky Way airglow + soft lunar atmospheric halo
   if (uStarVisibility > 0.02) {

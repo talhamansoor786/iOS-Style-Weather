@@ -91,25 +91,77 @@ const FRAGMENT_SHADER_SRC = `
     float breakBand = exp(-pow((uv.y - 0.14) * 5.2, 2.0));
     col = mix(col, uHorizonBreak, breakBand * 0.28);
 
-    // 2. High-velocity wind-sheared scud clouds (slanted & shredded horizontally)
+    // 2. High-velocity wind-sheared background scud clouds
     float flow = uTime * 0.65 + uBurst * 0.95;
     float slantY = uv.y + uv.x * 0.08;
+    vec2 p = vec2((uv.x - 0.5) * aspect, uv.y);
 
     vec2 pFar = vec2(uv.x * aspect * 0.62 - flow * 0.85, slantY * 3.4);
     float warp = fbm(pFar + vec2(3.1, 1.9));
     float scudFar = fbm(pFar + vec2(warp * 0.95, warp * 0.25));
 
+    float farMask = smoothstep(0.50 - uScudDensity * 0.18, 0.84, scudFar) * smoothstep(0.08, 0.55, uv.y);
+    vec3 farCol = mix(uScudDark, uScudLit, smoothstep(0.26, 0.76, scudFar));
+    col = mix(col, farCol, clamp(farMask * (0.42 + 0.20 * uScudDensity), 0.0, 0.66));
+
+    // 3. Stacked Aerodynamic LENTICULAR Mountain Wave Clouds (sleek saucers hovering in upper-right sky)
+    for (int k = 0; k < 3; k++) {
+      float fk = float(k);
+      float cx = (k == 0) ? 0.44 : (k == 1 ? 0.47 : 0.36);
+      float cy = (k == 0) ? 0.72 : (k == 1 ? 0.785 : 0.65);
+      float rx = (k == 0) ? 0.42 : (k == 1 ? 0.28 : 0.30);
+      float ry = (k == 0) ? 0.052 : (k == 1 ? 0.036 : 0.038);
+
+      vec2 q = vec2(p.x - cx - sin(uTime * 0.14 + fk * 1.9) * 0.018, uv.y - cy);
+      float arch = (1.0 - clamp((q.x * q.x) / (rx * rx), 0.0, 1.0)) * ry * 0.45;
+      q.y -= arch * smoothstep(-0.02, 0.04, q.y);
+
+      float laminarWisp = (fbm(vec2(q.x * 4.5 - flow * 0.55 + fk * 3.7, q.y * 16.0)) - 0.5) * 0.16;
+      vec2 norm = vec2(q.x / rx, q.y / ry + laminarWisp);
+      float dist = length(norm);
+      float lensMask = smoothstep(1.06, 0.28, dist);
+
+      float rimLight = smoothstep(-0.75, 0.65, norm.y);
+      float strata = 0.88 + 0.12 * sin(norm.y * 11.0 + laminarWisp * 4.0);
+      vec3 lensCol = mix(uScudDark * 0.84, mix(uScudLit, vec3(0.96, 0.98, 1.0), 0.38), pow(rimLight, 0.85)) * strata;
+      col = mix(col, lensCol, clamp(lensMask * (0.86 - fk * 0.06), 0.0, 0.90));
+    }
+
+    // 4. Curling Breaking-Wave KELVIN-HELMHOLTZ (Fluctus) Shear Cloud Train
+    // Prominently framed in the open upper-left sky (uv.y ~ 0.63..0.77) above the Hourly Forecast card
+    float khSpan = smoothstep(-0.88, -0.58, p.x) * smoothstep(0.10, -0.18, p.x);
+    float khDrift = uTime * 0.16 + uBurst * 0.18;
+    float khFreq = 11.5;
+    float phase = p.x * khFreq - khDrift * 2.2;
+    float skewWave = sin(phase + 0.78 * sin(phase));
+    float baseBandY = 0.65 + 0.022 * sin(p.x * 2.4);
+    float crestY = baseBandY + 0.056 * (skewWave * 0.5 + 0.5);
+
+    float khNoise = fbm(vec2(p.x * 5.2 - flow * 0.75, uv.y * 11.0));
+    float feather = (khNoise - 0.5) * 0.022;
+
+    float bandBelow = smoothstep(baseBandY - 0.036, baseBandY + 0.006, uv.y + feather)
+                    * smoothstep(crestY + 0.024, crestY - 0.012, uv.y + feather * 0.8);
+
+    float cellPhase = fract((phase + 1.57) / 6.28318) - 0.5;
+    vec2 curlRel = vec2(cellPhase * (6.28318 / khFreq), uv.y - (baseBandY + 0.056));
+    vec2 hookDelta = curlRel - vec2(0.025, 0.004);
+    float hookR = length(hookDelta * vec2(1.05, 1.35));
+    float hookAngle = atan(hookDelta.y, hookDelta.x);
+    float spiralArc = exp(-pow((hookR - 0.024) / 0.013, 2.0)) * smoothstep(-2.4, 0.4, hookAngle) * smoothstep(2.9, 1.1, hookAngle);
+    float tipDrop = exp(-length((curlRel - vec2(0.046, -0.008)) * vec2(28.0, 34.0)));
+    float khMask = clamp((bandBelow * 0.84 + spiralArc * 0.96 + tipDrop * 0.68) * (0.76 + 0.34 * khNoise), 0.0, 1.0) * khSpan;
+
+    float khLit = smoothstep(baseBandY - 0.02, baseBandY + 0.068, uv.y);
+    vec3 khCol = mix(uScudDark * 0.84, mix(uScudLit, vec3(0.96, 0.98, 1.0), 0.42), khLit);
+    col = mix(col, khCol, clamp(khMask * 0.92, 0.0, 0.94));
+
+    // 5. Fast foreground racing gale wisps
     vec2 pNear = vec2(uv.x * aspect * 0.92 - flow * 1.65, slantY * 4.8 + sin(uv.x * 4.2 - flow * 0.9) * 0.10);
     float scudNear = fbm(pNear + vec2(scudFar * 0.72, 2.8));
-
-    float farMask = smoothstep(0.46 - uScudDensity * 0.20, 0.82, scudFar) * smoothstep(0.08, 0.55, uv.y);
-    float nearMask = smoothstep(0.48 - uScudDensity * 0.22, 0.84, scudNear);
-
-    vec3 farCol = mix(uScudDark, uScudLit, smoothstep(0.26, 0.76, scudFar));
+    float nearMask = smoothstep(0.56 - uScudDensity * 0.18, 0.86, scudNear) * smoothstep(0.05, 0.35, uv.y);
     vec3 nearCol = mix(uScudDark, uScudLit, smoothstep(0.34, 0.82, scudNear) * 0.78);
-
-    col = mix(col, farCol, clamp(farMask * (0.48 + 0.24 * uScudDensity), 0.0, 0.76));
-    col = mix(col, nearCol, clamp(nearMask * (0.42 + 0.28 * uScudDensity + 0.20 * uBurst), 0.0, 0.78));
+    col = mix(col, nearCol, clamp(nearMask * (0.30 + 0.22 * uScudDensity + 0.18 * uBurst), 0.0, 0.62));
 
     col *= (1.0 - smoothstep(0.62, 1.0, uv.y) * 0.12);
     col += (hash(gl_FragCoord.xy + fract(uTime * 6.3) * 29.0) - 0.5) * 0.005;

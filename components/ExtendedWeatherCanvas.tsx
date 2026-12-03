@@ -19,6 +19,7 @@ import {
   stepExtendedParticle,
 } from '@/lib/extendedWeatherEngine';
 
+import { getCloudProfileForWeather } from '@/lib/cloudTaxonomy';
 import type { StrikeInfo } from './ThunderstormCanvas';
 
 interface ExtendedWeatherCanvasProps {
@@ -64,6 +65,8 @@ const FRAGMENT_SHADER = `
   uniform float u_flash;
   uniform vec2 u_flashPos;
   uniform float u_burst;
+  uniform float u_cloudStyle;
+  uniform float u_cloudFeature;
 
   uniform vec3 u_zenith;
   uniform vec3 u_midSky;
@@ -124,6 +127,39 @@ const FRAGMENT_SHADER = `
     return c;
   }
 
+  // Smooth organic bulbous lobe field for drooping Mammatus pouches (no hard Voronoi border lines)
+  // Returns vec2(softBulb, depthShade)
+  vec2 worleyPouch(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float bulb = 0.0;
+    float upperShade = 0.0;
+    for (int y = -1; y <= 1; y++) {
+      for (int x = -1; x <= 1; x++) {
+        vec2 g = vec2(float(x), float(y));
+        vec2 cell = i + g;
+        vec2 o = vec2(hash(cell), hash(cell + vec2(17.3, 41.7)));
+        vec2 r = g + (0.16 + 0.68 * o) - f;
+        // Slightly elongated sagging droplet pouch shape
+        float d = length(r * vec2(1.02, 1.18));
+        float lobe = pow(clamp(1.0 - d * 1.12, 0.0, 1.0), 1.85);
+        // Bottom belly of each hanging pouch catches scattered storm light; upper neck sits in soft shadow
+        float belly = clamp(0.55 - r.y * 0.72, 0.0, 1.0);
+        if (lobe > bulb) {
+          bulb = lobe;
+          upperShade = belly;
+        }
+      }
+    }
+    return vec2(bulb, upperShade);
+  }
+
+  // Soft realistic mother-of-pearl thin-film interference spectrum for polar Nacreous clouds
+  vec3 nacreousIridescence(float phase) {
+    vec3 pastel = 0.68 + 0.32 * cos(6.28318 * (phase + vec3(0.04, 0.36, 0.68)));
+    return mix(vec3(0.95, 0.98, 1.0), pastel, 0.74);
+  }
+
   void main() {
     vec2 uv = v_uv;
     float aspect = u_res.x / max(1.0, u_res.y);
@@ -156,11 +192,11 @@ const FRAGMENT_SHADER = `
       }
     }
 
-    // 4. Sculpted Multi-Layer iOS Volumetric Cloud Decks + Cyclonic Tempest Wind Shear
+    // 4. Meteorologically Authentic Cloud Genus Architecture (u_cloudStyle 0..9)
     float drift = u_time * (0.032 + u_cloudSpeed * 0.052);
     vec2 p = vec2((uv.x - 0.5) * aspect, uv.y);
 
-    // For Hurricane & Tropical Storm: authentic curved feeder-band inflow shear (never a cartoony pinwheel)
+    // For Hurricane & Tropical Storm: authentic curved feeder-band inflow shear
     if (u_cyclone > 0.02) {
       float bandCurve = sin(uv.x * 2.6 + uv.y * 1.8 - u_time * (0.12 + u_cyclone * 0.18)) * 0.14 * u_cyclone;
       float shearX = (uv.y - 0.5) * 0.52 * u_cyclone + bandCurve;
@@ -168,72 +204,251 @@ const FRAGMENT_SHADER = `
       p.y += (uv.x - 0.5) * 0.16 * u_cyclone;
     }
 
-    // Turbulent domain warp for organic billowing thunderheads
     vec2 warp = vec2(
       fbm(p * vec2(1.45, 2.15) + vec2(-drift * 0.72, 0.0)),
       fbm(p * vec2(1.45, 2.15) + vec2(drift * 0.48, 3.7))
     );
 
-    // Layer A: Luminous upper anvil / billowing overcast cloud deck
-    vec2 upperCoord = p * vec2(1.65 - u_cyclone * 0.28, 2.65 + u_cyclone * 0.75) + vec2(-drift * 0.65, 0.0) + (warp - 0.5) * 0.54;
-    float upperPuff = billowFbm(upperCoord);
-    float upperMask = smoothstep(0.56 - u_cloudCov * 0.42, 0.88, upperPuff) * smoothstep(0.08, 0.72, uv.y);
+    vec3 col = sky;
+    float upperPuff = 0.45;
+    float crestLight = 0.5;
+    float shelfMask = 0.0;
 
-    // Layer B: Sculpted mid-altitude cumulonimbus billows with directional ridge lighting
-    vec2 midCoord = p * vec2(2.15 - u_cyclone * 0.42, 3.45 + u_cyclone * 1.05) + vec2(-drift * 1.18, 1.4) + (warp - 0.5) * 0.66;
-    float midDensity = mix(fbm(midCoord), billowFbm(midCoord * 0.92), 0.56);
-    float ridgeGrad = fbm(midCoord + vec2(-0.07, 0.13));
-    float crestLight = clamp((midDensity - ridgeGrad) * 3.8 + 0.45, 0.0, 1.0);
+    if (u_cloudStyle > 8.5) {
+      // STYLE 9: NACREOUS (Mother-of-Pearl Polar Stratospheric Clouds) + High CIRROCUMULUS Ice Ripples
+      // Crisp high-altitude Cirrocumulus ice mackerel wisps across upper sky
+      vec2 ccUv = p * vec2(4.2, 6.0) + vec2(-drift * 0.45, 0.0) + (warp - 0.5) * 0.52;
+      float ccRipple = (0.5 + 0.5 * sin(ccUv.x * 8.8 + warp.y * 4.8)) * (0.5 + 0.5 * sin(ccUv.y * 6.8 + warp.x * 3.6));
+      float ccPatch = smoothstep(0.36, 0.70, fbm(p * vec2(1.8, 2.8) + vec2(-drift * 0.3, 1.5)));
+      float ccMask = ccPatch * smoothstep(0.20, 0.72, ccRipple) * smoothstep(0.36, 0.86, uv.y) * smoothstep(0.99, 0.84, uv.y) * 0.68;
+      col = mix(col, mix(u_cloudLight, vec3(0.96, 0.99, 1.0), 0.55), ccMask);
 
-    float canopyEnv = smoothstep(0.04, 0.68, uv.y) * (0.58 + u_cloudCov * 0.42);
-    float midMask = smoothstep(0.68 - u_cloudCov * 0.48, 0.88, midDensity) * canopyEnv;
+      // Smooth elongated lenticular Nacreous stratospheric ribbons (blended directly onto sky — zero dark outer halo!)
+      float skyLum = clamp(dot(u_midSky, vec3(0.299, 0.587, 0.114)) * 2.0 + 0.44, 0.42, 1.0);
+      float nacreAccum = 0.0;
+      for (int k = 0; k < 3; k++) {
+        float fk = float(k);
+        float cx = (k == 0) ? -0.44 : (k == 1 ? 0.18 : 0.46);
+        float cy = (k == 0) ? 0.58 : (k == 1 ? 0.76 : 0.66);
+        vec2 q = vec2(p.x - cx, uv.y - cy);
+        float arch = sin(q.x * 3.0 + fk * 1.4) * 0.028;
+        q.y -= arch;
+        vec2 sc = vec2(q.x / (0.52 - fk * 0.05), q.y / (0.060 - fk * 0.007));
+        float waveNoise = (fbm(vec2(p.x * 2.4 - drift * 0.22 + fk * 3.1, uv.y * 5.2)) - 0.5) * 0.38;
+        float r = length(sc + vec2(0.0, waveNoise * 0.50));
+        float body = smoothstep(1.16, 0.22, r);
+        float rimBand = smoothstep(1.08, 0.50, r) * (1.0 - smoothstep(0.54, 0.12, r));
+        float strata = sin(r * 7.2 - q.y * 18.0 + fk * 1.1) * 0.5 + 0.5;
+        float iridPhase = r * 0.82 + fk * 0.24 + (uv.y - cy) * 2.2 + u_time * 0.018;
+        vec3 irid = nacreousIridescence(iridPhase);
+        vec3 ribbonCol = mix(irid * 1.05, vec3(0.98, 0.99, 1.0), smoothstep(0.38, 0.92, body) * 0.50);
+        ribbonCol = mix(ribbonCol, irid * vec3(1.10, 1.04, 1.14), rimBand * (0.55 + 0.32 * strata));
+        float alpha = body * (0.64 + 0.20 * u_cloudFeature);
+        col = mix(col, ribbonCol * skyLum, clamp(alpha * 0.84, 0.0, 0.88));
+        nacreAccum = max(nacreAccum, alpha);
+      }
+      upperPuff = nacreAccum;
+    } else if (u_cloudStyle > 7.5) {
+      // STYLE 8: CIRROCUMULUS (Cold, Crisp High-Altitude Ice "Mackerel Sky" Ripples)
+      // Soft translucent cirrostratus/altostratus base wash
+      float baseVeil = smoothstep(0.35, 0.82, fbm(p * vec2(1.4, 2.2) + vec2(-drift * 0.55, 0.8))) * smoothstep(0.10, 0.72, uv.y);
+      col = mix(col, mix(u_midSky, u_cloudLight, 0.58), baseVeil * 0.38);
 
-    // Layer C: Dark brooding foreground storm shelf (prominent in thunderstorms, hail, hurricane, tropical storm)
-    float shelfWeight = smoothstep(0.28, 0.85, u_cloudDark) * (0.65 + u_cyclone * 0.45);
-    vec2 shelfCoord = p * vec2(2.65 - u_cyclone * 0.65, 4.4 + u_cyclone * 1.45) + vec2(-drift * (1.85 + u_cyclone * 1.35), 4.1) + (warp - 0.5) * 0.48;
-    float shelfRaw = fbm(shelfCoord);
-    float shelfMask = smoothstep(0.58 - u_cloudCov * 0.26 - u_cyclone * 0.08, 0.85, shelfRaw) * smoothstep(0.24, 0.92, uv.y) * shelfWeight;
+      // High crisp fine-grained mackerel rows of tiny ice cloudlets
+      vec2 rotP = mat2(0.92, 0.38, -0.38, 0.92) * p;
+      vec2 fineCoord = rotP * vec2(3.8, 5.6) + vec2(-drift * 0.85, 0.0) + (warp - 0.5) * 0.58;
+      float waveX = 0.5 + 0.5 * sin(fineCoord.x * 8.6 + warp.x * 4.4);
+      float waveY = 0.5 + 0.5 * sin(fineCoord.y * 6.4 + warp.y * 3.6);
+      float grain = pow(waveX * waveY, 0.62) * (0.55 + 0.45 * billowFbm(fineCoord * 0.95));
+      float patchMask = smoothstep(0.34, 0.72, fbm(p * vec2(1.65, 2.4) + vec2(-drift * 0.6, 2.4)));
+      float ccMask = smoothstep(0.22, 0.68, grain) * patchMask * smoothstep(0.18, 0.65, uv.y) * (0.62 + u_cloudCov * 0.36);
 
-    // Shade upper deck -> ridge-lit mid cumulonimbus -> brooding foreground shelf
-    vec3 col = mix(sky, mix(u_midSky, u_cloudLight, 0.64), upperMask * (0.42 + u_cloudCov * 0.16));
+      vec3 ccCol = mix(mix(u_cloudDarkCol, u_cloudLight, 0.68), u_cloudLight * 1.06, smoothstep(0.30, 0.80, grain));
+      col = mix(col, ccCol, clamp(ccMask * 0.86, 0.0, 0.90));
+      upperPuff = grain;
+    } else if (u_cloudStyle > 5.5 && u_cloudStyle < 6.5) {
+      // STYLE 6: MAMMATUS + CUMULONIMBUS (Soft Organic Hanging Cloud Pouches under Brooding Anvil)
+      vec2 anvilCoord = p * vec2(1.6, 2.5) + vec2(-drift * 0.62, 0.0) + (warp - 0.5) * 0.55;
+      upperPuff = billowFbm(anvilCoord);
+      float anvilMask = smoothstep(0.14, 0.74, uv.y) * (0.74 + u_cloudCov * 0.26);
+      vec3 anvilBase = mix(u_cloudDarkCol * 0.72, mix(u_cloudDarkCol, u_cloudLight, 0.38), upperPuff * 0.58);
+      col = mix(col, anvilBase, clamp(anvilMask * 0.86, 0.0, 0.92));
 
-    vec3 midCloudCol = mix(u_cloudDarkCol, u_cloudLight, pow(crestLight, 1.15) * (0.38 + (1.0 - u_cloudDark) * 0.42 + 0.25 * uv.y));
-    midCloudCol = mix(midCloudCol, u_cloudDarkCol * 0.82, smoothstep(0.38, 0.80, midDensity) * (1.0 - crestLight) * (0.32 + u_cloudDark * 0.42));
+      // Soft FBM-feathered drooping Mammatus cloud lobes (organic rounded pouches, zero polygonal lines)
+      vec2 mamWarp = (warp - 0.5) * 0.68;
+      vec2 mamUv1 = p * vec2(3.4, 4.4) + vec2(-drift * 0.85, 0.0) + mamWarp;
+      vec2 mamUv2 = p * vec2(5.4, 6.8) + vec2(-drift * 1.15, 2.7) + mamWarp * 0.75;
+      vec2 p1 = worleyPouch(mamUv1);
+      vec2 p2 = worleyPouch(mamUv2);
 
-    if (u_sunStrength > 0.05) {
-      float rim = smoothstep(0.32, 0.78, crestLight) * (1.0 - smoothstep(0.66, 0.96, upperPuff));
-      midCloudCol += u_accent * rim * u_sunStrength * 0.30;
-    }
+      // Blend primary sagging bags with secondary cloud billows for photorealistic vaporous softness
+      float puffTexture = billowFbm(p * vec2(3.8, 5.2) + vec2(-drift * 0.95, 1.3) + mamWarp * 0.5);
+      float softBulb = clamp(p1.x * 0.64 + p2.x * 0.34 + puffTexture * 0.24, 0.0, 1.0);
+      float bellyLit = clamp(p1.y * 0.58 + p2.y * 0.24 + puffTexture * 0.28, 0.0, 1.0);
+      crestLight = clamp(softBulb * 0.65 + bellyLit * 0.45, 0.0, 1.0);
 
-    col = mix(col, midCloudCol, clamp(midMask * (0.68 + u_cloudCov * 0.28), 0.0, 0.95));
+      // Natural clustering across upper-mid storm anvil ceiling
+      float mamCluster = smoothstep(0.22, 0.74, fbm(p * vec2(1.35, 1.9) + vec2(-drift * 0.45, 5.1)));
+      float mamMask = smoothstep(0.26, 0.58, uv.y) * smoothstep(1.02, 0.82, uv.y) * (0.56 + 0.44 * mamCluster) * u_cloudFeature;
 
-    vec3 shelfCol = mix(u_cloudDarkCol * 0.74, mix(u_cloudDarkCol, u_cloudLight, 0.28), crestLight * 0.42);
-    col = mix(col, shelfCol, clamp(shelfMask * 0.78, 0.0, 0.82));
+      // Smooth moody shading: deep anvil trough -> billowing mid-slate -> luminous sagging pouch belly
+      vec3 troughCol = u_cloudDarkCol * 0.56;
+      vec3 midPouchCol = mix(u_cloudDarkCol * 0.92, u_cloudLight * 0.86, smoothstep(0.18, 0.76, softBulb));
+      vec3 litBellyCol = mix(midPouchCol, mix(u_cloudLight, u_accent, 0.16) * 1.08, smoothstep(0.42, 0.92, softBulb * bellyLit) * 0.76);
+      vec3 mamCol = mix(troughCol, litBellyCol, smoothstep(0.12, 0.78, softBulb));
 
-    // 4b. Dedicated iOS Hurricane & Tropical Storm Tempest Layers:
-    // Fast-scudding ragged low storm clouds + surging rainband waves + slanted coastal rain-curtain mist
-    if (u_cyclone > 0.12) {
-      float cyc = smoothstep(0.12, 0.95, u_cyclone);
-      float burstBoost = 1.0 + u_burst * 0.35;
+      col = mix(col, mamCol, clamp(mamMask * 0.88, 0.0, 0.92));
+      shelfMask = (1.0 - smoothstep(0.22, 0.78, softBulb)) * mamMask * 0.65;
+    } else if (u_cloudStyle > 4.5 && u_cloudStyle < 5.5) {
+      // STYLE 5: NIMBOSTRATUS (Thick Featureless Dark Rain/Snow Deck Merging into Precipitation Curtains)
+      vec2 nimboCoord = p * vec2(1.45, 2.35) + vec2(-drift * 0.85, 0.0) + (warp - 0.5) * 0.42;
+      float nimboSmooth = fbm(nimboCoord);
+      float nimboUnder = fbm(p * vec2(2.3, 3.8) + vec2(-drift * 1.35, 3.1) + (warp - 0.5) * 0.35);
+      upperPuff = mix(nimboSmooth, nimboUnder, 0.45);
+      crestLight = clamp(upperPuff * 0.8 + 0.15, 0.0, 1.0);
 
-      // Fast racing low ragged scud streaks tearing rapidly across upper/mid sky
-      vec2 scudUv = vec2(p.x * 1.45 - u_time * (0.34 + cyc * 0.42) * burstBoost, p.y * 5.6 + p.x * 0.55);
-      float scudRaw = fbm(scudUv + (warp - 0.5) * 0.42);
-      float scudMask = smoothstep(0.46, 0.79, scudRaw) * smoothstep(0.18, 0.88, uv.y) * cyc;
-      vec3 scudCol = mix(u_cloudDarkCol * 0.65, u_midSky * 0.78, smoothstep(0.50, 0.82, scudRaw) * 0.5);
-      col = mix(col, scudCol, clamp(scudMask * 0.64, 0.0, 0.68));
+      // Uniform heavy low-contrast blanket across upper 82%
+      float deckMask = smoothstep(0.06, 0.52, uv.y) * (0.76 + u_cloudCov * 0.24);
+      vec3 deckCol = mix(u_cloudDarkCol * 0.84, mix(u_cloudDarkCol, u_cloudLight, 0.46), upperPuff * 0.62);
+      col = mix(col, deckCol, clamp(deckMask * 0.90, 0.0, 0.94));
 
-      // Sweeping diagonal atmospheric rain curtains & sea-spray mist veils across lower 72%
-      vec2 curtainUv = vec2((uv.x * aspect - uv.y * (0.36 + cyc * 0.24)) * 3.1 - u_time * (0.42 + cyc * 0.48), uv.y * 1.35);
-      float curtain = fbm(curtainUv);
-      float bandSurge = 0.62 + 0.38 * sin(uv.x * 4.5 - u_time * (0.75 + cyc * 0.65));
-      float curtainMask = smoothstep(0.76, 0.0, uv.y) * smoothstep(0.28, 0.78, curtain) * bandSurge * cyc;
-      vec3 mistCol = mix(u_midSky, u_horizon, 0.68) * (1.02 + u_burst * 0.08);
-      col = mix(col, mistCol, clamp(curtainMask * (0.42 + cyc * 0.20), 0.0, 0.62));
-    } else if (u_cloudDark > 0.48) {
-      // Soft descending rain-curtain mist near lower third for brooding storms & hail
-      float rainMist = smoothstep(0.58, 0.0, uv.y) * (0.12 + 0.16 * upperPuff);
-      col = mix(col, mix(u_midSky, u_horizon, 0.60), rainMist * 0.36);
+      // Ragged lowering base dissolving into continuous vertical/slanted precipitation curtains
+      vec2 curtainCoord = vec2((uv.x * aspect - uv.y * 0.18) * 3.4 - drift * 1.45, uv.y * 1.15);
+      float curtain = fbm(curtainCoord);
+      float curtainMask = smoothstep(0.68, 0.0, uv.y) * smoothstep(0.24, 0.76, curtain);
+      col = mix(col, mix(u_midSky, u_horizon, 0.65), clamp(curtainMask * (0.44 + u_cloudFeature * 0.22), 0.0, 0.66));
+    } else if (u_cloudStyle > 3.5 && u_cloudStyle < 4.5) {
+      // STYLE 4: STRATUS (flat uniform ceiling) / STRATOCUMULUS (rolling honeycomb overcast with silver breaks)
+      float isFlatStratus = smoothstep(0.84, 0.93, u_cloudFeature);
+      vec2 scCoord = p * vec2(2.2, 3.8) + vec2(-drift * 0.85, 0.0) + (warp - 0.5) * 0.52;
+      float scRolls = billowFbm(scCoord);
+      float flatLayer = fbm(vec2(p.x * 1.15 - drift * 0.55, uv.y * 5.8) + (warp - 0.5) * 0.22);
+
+      // Stratocumulus has lumpy dark bases with brighter narrow silver crevices between rolls
+      float scCrevice = smoothstep(0.32, 0.72, 1.0 - scRolls);
+      vec3 scCol = mix(u_cloudDarkCol * 0.85, u_cloudLight * 0.96, scCrevice * 0.72);
+      vec3 stratusCol = mix(u_cloudDarkCol * 0.90, mix(u_cloudDarkCol, u_cloudLight, 0.56), flatLayer * 0.65);
+
+      float coverMask = smoothstep(0.08, 0.54, uv.y) * (0.72 + u_cloudCov * 0.28);
+      vec3 blended = mix(scCol, stratusCol, isFlatStratus);
+      col = mix(col, blended, clamp(coverMask * 0.88, 0.0, 0.93));
+      upperPuff = mix(scRolls, flatLayer, isFlatStratus);
+    } else if (u_cloudStyle > 2.5 && u_cloudStyle < 3.5) {
+      // STYLE 3: ALTOSTRATUS (watery diffused mid-grey sheet) + ALTOCUMULUS (banded cellular sheepback rows)
+      float altoSheet = smoothstep(0.14, 0.76, uv.y) * (0.58 + 0.34 * fbm(p * vec2(1.5, 2.4) + vec2(-drift * 0.55, 0.0)));
+      col = mix(col, mix(u_midSky, u_cloudLight, 0.52), clamp(altoSheet * 0.66, 0.0, 0.74));
+
+      vec2 acCoord = p * vec2(2.8, 4.4) + vec2(-drift * 0.92, 1.1) + (warp - 0.5) * 0.55;
+      float acBand = 0.5 + 0.5 * sin(acCoord.y * 5.4 + acCoord.x * 1.2 + warp.x * 3.8);
+      float acCells = billowFbm(acCoord * 1.15) * (0.45 + 0.55 * acBand);
+      float acMask = smoothstep(0.38, 0.74, acCells) * smoothstep(0.20, 0.78, uv.y);
+      vec3 acCol = mix(u_cloudDarkCol * 0.92, u_cloudLight, smoothstep(0.42, 0.82, acCells));
+      col = mix(col, acCol, clamp(acMask * 0.68, 0.0, 0.78));
+      upperPuff = acCells;
+    } else if (u_cloudStyle > 1.5 && u_cloudStyle < 2.5) {
+      // STYLE 2: CIRROSTRATUS (milky high ice-crystal veil + 22° optical halo)
+      vec2 csCoord = p * vec2(1.3, 3.6) + vec2(-drift * 0.45, 0.0) + (warp - 0.5) * 0.48;
+      float veil = fbm(csCoord);
+      float veilMask = smoothstep(0.18, 0.78, veil) * smoothstep(0.16, 0.72, uv.y) * (0.56 + u_cloudCov * 0.32);
+      col = mix(col, mix(u_midSky, u_cloudLight, 0.74), clamp(veilMask * 0.72, 0.0, 0.78));
+
+      // Subtle authentic 22° optical ice-crystal halo ring around the sun/moon
+      vec2 dHalo = (uv - u_sunPos) * vec2(aspect, 1.0);
+      float haloR = length(dHalo);
+      float haloRing = exp(-pow((haloR - 0.24) * 18.0, 2.0)) * smoothstep(0.15, 0.60, uv.y);
+      vec3 haloTint = mix(vec3(1.0, 0.86, 0.76), vec3(0.84, 0.94, 1.0), smoothstep(0.21, 0.27, haloR));
+      col += haloTint * haloRing * (0.14 + u_sunStrength * 0.18) * u_cloudFeature;
+      upperPuff = veil;
+    } else if (u_cloudStyle > 0.5 && u_cloudStyle < 1.5) {
+      // STYLE 1: CUMULUS (flat-bottomed sunlit fair-weather domes) + CIRRUS (high swept mare's tails)
+      // High curved fibrous Cirrus wisps
+      vec2 cirUv = vec2(p.x * 1.1 - drift * 0.38, p.y * 4.6 + sin(p.x * 2.2) * 0.32);
+      float cirWarp = fbm(cirUv * vec2(0.8, 1.4) + vec2(2.1, -drift * 0.2));
+      float cirFiber = fbm(cirUv + vec2(cirWarp * 1.35, cirWarp * 0.55));
+      float cirMask = smoothstep(0.52, 0.80, cirFiber) * smoothstep(0.46, 0.82, uv.y) * smoothstep(0.99, 0.86, uv.y);
+      col = mix(col, mix(u_cloudLight, vec3(1.0), 0.35), cirMask * 0.58);
+
+      // Distinct flat-bottomed fair-weather Cumulus domes drifting across mid sky
+      float baseLine = 0.28 + 0.04 * sin(p.x * 1.8 - drift * 0.4);
+      vec2 cumUv = p * vec2(2.1, 2.8) + vec2(-drift * 0.85, 0.0) + (warp - 0.5) * 0.42;
+      float cumTop = billowFbm(cumUv);
+      float flatClip = smoothstep(baseLine - 0.015, baseLine + 0.045, uv.y);
+      float topFade = smoothstep(0.86, 0.52, uv.y);
+      float cumMask = smoothstep(0.56 - u_cloudCov * 0.28, 0.82, cumTop) * flatClip * topFade;
+
+      float heightInCloud = smoothstep(baseLine, baseLine + 0.26, uv.y);
+      float cumGrad = billowFbm(cumUv + vec2(-0.07, 0.14));
+      float sunTop = clamp((cumTop - cumGrad) * 3.4 + 0.52, 0.0, 1.0);
+      vec3 cumCol = mix(u_cloudDarkCol, u_cloudLight * 1.06, clamp(heightInCloud * 0.65 + sunTop * 0.45, 0.0, 1.0));
+      if (u_sunStrength > 0.05) {
+        cumCol += u_accent * smoothstep(0.48, 0.90, sunTop) * u_sunStrength * 0.26;
+      }
+      col = mix(col, cumCol, clamp(cumMask * 0.92, 0.0, 0.95));
+      upperPuff = cumTop;
+      crestLight = sunTop;
+    } else {
+      // STYLE 0: CUMULONIMBUS (Towering Sculpted Storm Anvil + Cyclonic Tempest Layers)
+      vec2 upperCoord = p * vec2(1.65 - u_cyclone * 0.28, 2.65 + u_cyclone * 0.75) + vec2(-drift * 0.65, 0.0) + (warp - 0.5) * 0.54;
+      upperPuff = billowFbm(upperCoord);
+      float upperMask = smoothstep(0.56 - u_cloudCov * 0.42, 0.88, upperPuff) * smoothstep(0.08, 0.72, uv.y);
+
+      vec2 midCoord = p * vec2(2.15 - u_cyclone * 0.42, 3.45 + u_cyclone * 1.05) + vec2(-drift * 1.18, 1.4) + (warp - 0.5) * 0.66;
+      float midDensity = mix(fbm(midCoord), billowFbm(midCoord * 0.92), 0.56);
+      float ridgeGrad = fbm(midCoord + vec2(-0.07, 0.13));
+      crestLight = clamp((midDensity - ridgeGrad) * 3.8 + 0.45, 0.0, 1.0);
+
+      float canopyEnv = smoothstep(0.04, 0.68, uv.y) * (0.58 + u_cloudCov * 0.42);
+      float midMask = smoothstep(0.68 - u_cloudCov * 0.48, 0.88, midDensity) * canopyEnv;
+
+      float shelfWeight = smoothstep(0.28, 0.85, u_cloudDark) * (0.65 + u_cyclone * 0.45);
+      vec2 shelfCoord = p * vec2(2.65 - u_cyclone * 0.65, 4.4 + u_cyclone * 1.45) + vec2(-drift * (1.85 + u_cyclone * 1.35), 4.1) + (warp - 0.5) * 0.48;
+      float shelfRaw = fbm(shelfCoord);
+      shelfMask = smoothstep(0.58 - u_cloudCov * 0.26 - u_cyclone * 0.08, 0.85, shelfRaw) * smoothstep(0.24, 0.92, uv.y) * shelfWeight;
+
+      col = mix(sky, mix(u_midSky, u_cloudLight, 0.64), upperMask * (0.42 + u_cloudCov * 0.16));
+
+      // Subtle flanking Altocumulus wave lanes on isolated thunderstorms
+      if (u_cloudFeature < 0.88 && u_cyclone < 0.05) {
+        vec2 acFlank = p * vec2(3.2, 4.8) + vec2(-drift * 0.72, 0.6);
+        float acBands = (0.5 + 0.5 * sin(acFlank.y * 5.2 + warp.x * 3.4)) * billowFbm(acFlank);
+        float acMask = smoothstep(0.45, 0.78, acBands) * smoothstep(0.32, 0.76, uv.y) * (1.0 - midMask * 0.7);
+        col = mix(col, mix(u_cloudDarkCol, u_cloudLight, 0.62), acMask * 0.36);
+      }
+
+      vec3 midCloudCol = mix(u_cloudDarkCol, u_cloudLight, pow(crestLight, 1.15) * (0.38 + (1.0 - u_cloudDark) * 0.42 + 0.25 * uv.y));
+      midCloudCol = mix(midCloudCol, u_cloudDarkCol * 0.82, smoothstep(0.38, 0.80, midDensity) * (1.0 - crestLight) * (0.32 + u_cloudDark * 0.42));
+
+      if (u_sunStrength > 0.05) {
+        float rim = smoothstep(0.32, 0.78, crestLight) * (1.0 - smoothstep(0.66, 0.96, upperPuff));
+        midCloudCol += u_accent * rim * u_sunStrength * 0.30;
+      }
+
+      col = mix(col, midCloudCol, clamp(midMask * (0.68 + u_cloudCov * 0.28), 0.0, 0.95));
+
+      vec3 shelfCol = mix(u_cloudDarkCol * 0.74, mix(u_cloudDarkCol, u_cloudLight, 0.28), crestLight * 0.42);
+      col = mix(col, shelfCol, clamp(shelfMask * 0.78, 0.0, 0.82));
+
+      // Dedicated iOS Hurricane & Tropical Storm Tempest Layers
+      if (u_cyclone > 0.12) {
+        float cyc = smoothstep(0.12, 0.95, u_cyclone);
+        float burstBoost = 1.0 + u_burst * 0.35;
+
+        vec2 scudUv = vec2(p.x * 1.45 - u_time * (0.34 + cyc * 0.42) * burstBoost, p.y * 5.6 + p.x * 0.55);
+        float scudRaw = fbm(scudUv + (warp - 0.5) * 0.42);
+        float scudMask = smoothstep(0.46, 0.79, scudRaw) * smoothstep(0.18, 0.88, uv.y) * cyc;
+        vec3 scudCol = mix(u_cloudDarkCol * 0.65, u_midSky * 0.78, smoothstep(0.50, 0.82, scudRaw) * 0.5);
+        col = mix(col, scudCol, clamp(scudMask * 0.64, 0.0, 0.68));
+
+        vec2 curtainUv = vec2((uv.x * aspect - uv.y * (0.36 + cyc * 0.24)) * 3.1 - u_time * (0.42 + cyc * 0.48), uv.y * 1.35);
+        float curtain = fbm(curtainUv);
+        float bandSurge = 0.62 + 0.38 * sin(uv.x * 4.5 - u_time * (0.75 + cyc * 0.65));
+        float curtainMask = smoothstep(0.76, 0.0, uv.y) * smoothstep(0.28, 0.78, curtain) * bandSurge * cyc;
+        vec3 mistCol = mix(u_midSky, u_horizon, 0.68) * (1.02 + u_burst * 0.08);
+        col = mix(col, mistCol, clamp(curtainMask * (0.42 + cyc * 0.20), 0.0, 0.62));
+      } else if (u_cloudDark > 0.48) {
+        float rainMist = smoothstep(0.58, 0.0, uv.y) * (0.12 + 0.16 * upperPuff);
+        col = mix(col, mix(u_midSky, u_horizon, 0.60), rainMist * 0.36);
+      }
     }
 
     // 5. Signature iOS Weather Internal Subsurface Sheet Lightning
@@ -446,6 +661,8 @@ export function ExtendedWeatherCanvas({
               flash: gl.getUniformLocation(program, 'u_flash'),
               flashPos: gl.getUniformLocation(program, 'u_flashPos'),
               burst: gl.getUniformLocation(program, 'u_burst'),
+              cloudStyle: gl.getUniformLocation(program, 'u_cloudStyle'),
+              cloudFeature: gl.getUniformLocation(program, 'u_cloudFeature'),
               zenith: gl.getUniformLocation(program, 'u_zenith'),
               midSky: gl.getUniformLocation(program, 'u_midSky'),
               horizon: gl.getUniformLocation(program, 'u_horizon'),
@@ -568,6 +785,7 @@ export function ExtendedWeatherCanvas({
 
       // 1. WebGL Atmospheric Sky Pass
       if (gl && program) {
+        const cloudProfile = getCloudProfileForWeather(modeRef.current, intensityRef.current);
         gl.uniform2f(u.res, glCanvas.width, glCanvas.height);
         gl.uniform1f(u.time, elapsed);
         gl.uniform1f(u.cloudCov, cfg.cloudCoverage);
@@ -582,6 +800,8 @@ export function ExtendedWeatherCanvas({
         gl.uniform1f(u.flash, flashEnv);
         gl.uniform2f(u.flashPos, flashPosRef.current[0], flashPosRef.current[1]);
         gl.uniform1f(u.burst, burst);
+        gl.uniform1f(u.cloudStyle, cloudProfile.shaderStyle);
+        gl.uniform1f(u.cloudFeature, cloudProfile.featureStrength);
         gl.uniform3fv(u.zenith, palette.zenith);
         gl.uniform3fv(u.midSky, palette.midSky);
         gl.uniform3fv(u.horizon, palette.horizon);

@@ -22,6 +22,7 @@ import {
   getStormPreset,
   getTenDayForecast,
 } from '@/lib/stormEngine';
+import { getCloudProfileForWeather } from '@/lib/cloudTaxonomy';
 import {
   WeatherMode,
   getClearHourlyForecast,
@@ -210,6 +211,7 @@ export function WeatherCards({
   strikeCount,
   lastStrike,
 }: WeatherCardsProps) {
+  const cloudProfile = getCloudProfileForWeather(weatherMode, intensity);
   const isClear = weatherMode === 'clear';
   const isDust = weatherMode === 'dust';
   const isCloudy = weatherMode === 'cloudy';
@@ -532,6 +534,12 @@ export function WeatherCards({
           <span>H:{highF}°</span>
           <span>L:{lowF}°</span>
         </div>
+        <p
+          data-testid="cloud-type-label"
+          className="text-xs font-medium tracking-wide text-white/75 mt-1.5"
+        >
+          Clouds · {cloudProfile.label}
+        </p>
       </header>
 
       {/* Hourly Forecast Full-Width Frosted Glass Card */}
