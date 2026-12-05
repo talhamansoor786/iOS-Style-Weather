@@ -137,30 +137,6 @@ float billowFbm(vec2 p) {
   return value;
 }
 
-// Soft organic bulbous lobe field for drooping Mammatus pouches under severe Cumulonimbus anvils
-vec2 worleyPouch(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  float bulb = 0.0;
-  float upperShade = 0.0;
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      vec2 g = vec2(float(x), float(y));
-      vec2 cell = i + g;
-      vec2 o = vec2(hash21(cell), hash21(cell + vec2(17.3, 41.7)));
-      vec2 r = g + (0.16 + 0.68 * o) - f;
-      float d = length(r * vec2(1.02, 1.18));
-      float lobe = pow(clamp(1.0 - d * 1.12, 0.0, 1.0), 1.85);
-      float belly = clamp(0.55 - r.y * 0.72, 0.0, 1.0);
-      if (lobe > bulb) {
-        bulb = lobe;
-        upperShade = belly;
-      }
-    }
-  }
-  return vec2(bulb, upperShade);
-}
-
 float boltScatter(vec2 uv, vec4 bolt, float aspect) {
   if (bolt.z <= 0.002) return 0.0;
   vec2 delta = uv - bolt.xy;
@@ -224,19 +200,6 @@ void main() {
   // Heavy dark foreground storm cloud bellies for dramatic Apple Weather depth
   vec3 shelfCol = mix(uCloudDeep, uCloudShadow, crestLight * 0.42);
   col = mix(col, shelfCol, clamp(shelfMask * 0.78, 0.0, 0.82));
-
-  // Severe supercell Mammatus hanging pouch lobes beneath the Cumulonimbus anvil
-  float mamWeight = smoothstep(0.86, 0.94, uCloudCoverage);
-  if (mamWeight > 0.02) {
-    vec2 mamWarp = (warp - 0.5) * 0.65;
-    vec2 mamUv = p * vec2(3.6, 4.6) + vec2(drift * 1.05, 0.0) + mamWarp;
-    vec2 pouch = worleyPouch(mamUv);
-    float puffTex = billowFbm(p * vec2(3.8, 5.2) + vec2(drift * 0.9, 1.3) + mamWarp * 0.5);
-    float softBulb = clamp(pouch.x * 0.72 + puffTex * 0.30, 0.0, 1.0);
-    float mamMask = smoothstep(0.32, 0.64, uv.y) * smoothstep(1.0, 0.84, uv.y) * mamWeight;
-    vec3 mamCol = mix(uCloudDeep * 0.64, mix(uCloudShadow, uCloudLight, clamp(softBulb * 0.68 + pouch.y * 0.35, 0.0, 1.0)), smoothstep(0.14, 0.80, softBulb));
-    col = mix(col, mamCol, clamp(mamMask * 0.76, 0.0, 0.82));
-  }
 
   // Soft descending rain-curtain mist near lower third
   float rainMist = smoothstep(0.62, 0.0, uv.y) * (0.14 + 0.18 * upperPuff);
